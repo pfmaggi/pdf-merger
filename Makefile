@@ -6,7 +6,13 @@ TAILSCALE_SUDO ?= sudo
 
 # Overridable so CI runners without rootless cgroup delegation can run without limits.
 MEM_FLAGS ?= --memory=2g --memory-swap=2g --pids-limit=512
-PODMAN_COMMON := podman run --rm --pull=never --userns=keep-id \
+# Run as the host user explicitly: --userns=keep-id maps the host UID into the
+# container, but the process would otherwise still run as the image's USER
+# (node, 1000), which only matches hosts where your UID happens to be 1000.
+HOST_UID := $(shell id -u)
+HOST_GID := $(shell id -g)
+
+PODMAN_COMMON := podman run --rm --pull=never --userns=keep-id --user $(HOST_UID):$(HOST_GID) \
 	--cap-drop=ALL --security-opt=no-new-privileges \
 	--read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
 	--env HOME=/tmp \
