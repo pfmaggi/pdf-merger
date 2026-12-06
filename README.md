@@ -57,11 +57,13 @@ make serve    # Verify dist/ invariants and serve on http://127.0.0.1:8080/
 | `make image` | Build `localhost/pdf-merger-builder:node24` from `Containerfile` | Image build |
 | `make volume` | Create and initialize `pdf_merger_node_modules` and `pdf_merger_pnpm_store` | None |
 | `make install` | Run `pnpm install --frozen-lockfile` (`/app` read-only) | Install only (`allow_host_loopback=false`) |
-| `make lock` | Update `pnpm-lock.yaml` (pass `ARGS="pkg"` to add a package) and verify no other project files changed | Install only (`allow_host_loopback=false`) |
+| `make lock` | Update `pnpm-lock.yaml` (pass `ARGS="pkg"` to add a package) and verify no other project files changed (`.git/` stays read-only) | Install only (`allow_host_loopback=false`) |
+| `make deploy-lock` | Regenerate `deploy/package-lock.json` (wrangler for the CI deploy job) with npm, resolving only versions older than 7 days | Install only (`allow_host_loopback=false`) |
 | `make typecheck` | Run `tsc --noEmit` inside container (`/app` and `node_modules` read-only) | `--network=none` |
 | `make test` | Run `node --test src/*.test.ts` inside container (`/app` and `node_modules` read-only) | `--network=none` |
 | `make build` | Run `vite build` to populate `dist/` (`/app` and `node_modules` read-only, `dist/` writable) | `--network=none` |
-| `make check-dist` | Run `scripts/verify-dist.py dist` (symlinks, CSP, no inline JS/styles, link allowlist) | Host only |
+| `make test-verifier` | Run the unit tests for `scripts/verify-dist.py` | Host only |
+| `make check-dist` | Run `scripts/verify-dist.py dist` (symlinks, `_headers` and CSP match the committed `public/_headers`, no inline JS/styles, link allowlist) | Host only |
 | `make serve` | Validate `dist/` and serve at `http://127.0.0.1:$(PORT)/` | Host loopback (`127.0.0.1`) |
 | `make serve-tailnet` | Validate `dist/` and expose `http://127.0.0.1:$(PORT)/` over TLS via `tailscale serve` | Tailnet only |
 | `make shell` | Open an interactive offline shell (`/app` and `node_modules` read-only) | `--network=none` |
@@ -73,14 +75,15 @@ make serve    # Verify dist/ invariants and serve on http://127.0.0.1:8080/
 - **Zero host Node/npm (container workflow)**: Dependencies live inside a Podman named volume (`pdf_merger_node_modules`); host `node_modules/` remains an empty mount point.
 - **Offline code execution**: `typecheck`, `test`, and `build` run with `--network=none`, `--read-only` rootfs, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--userns=keep-id`, `--memory=2g --pids-limit=512`, read-only source (`/app:ro`), and read-only dependencies (`/app/node_modules:ro`).
 - **Supply-chain controls**: `pnpm` is pinned by exact version + SHA-512, lifecycle scripts are disabled (`ignore-scripts=true`, `onlyBuiltDependencies: []`), newly published packages under 7 days old are rejected (`minimumReleaseAge: 10080`), Dependabot enforces a matching 7-day cooldown, and OSV-Scanner checks dependencies on PRs, pushes, and weekly schedules.
-- **Browser & `dist/` verification**: Self-hosted bundle (no CDNs, no inline scripts/styles), strict CSP in both `<meta>` (`connect-src 'none'`) and `public/_headers` (`frame-ancestors 'none'`), plus `scripts/verify-dist.py` checking every build for non-regular files, inline code, and external URLs outside an explicit `<a>` allowlist.
+- **Browser & `dist/` verification**: Self-hosted bundle (no CDNs, no inline scripts/styles), strict CSP in both `<meta>` (`connect-src 'none'`) and `public/_headers` (`frame-ancestors 'none'`, HSTS, COOP/CORP), plus `scripts/verify-dist.py` checking every build for non-regular files, inline code, and external URLs outside an explicit `<a>` allowlist. The expected `_headers` and CSP come from the committed source tree, never from the build output, so a compromised build step can't weaken them unnoticed.
+- **Same hardened build in CI**: CI runs the same `make` targets in rootless Podman, so the deployed `dist/` is built offline from a read-only checkout.
 
 ## Deployment (CI/CD)
 
 Pushes to `main` (and manual `workflow_dispatch` runs) trigger [ci-deploy.yml](.github/workflows/ci-deploy.yml):
 
-1. **`build-and-test`** (`permissions: { contents: read }`, zero secrets) installs locked dependencies, runs `typecheck`, `test`, `build`, and `scripts/verify-dist.py`, and uploads the `pdf-merger-dist` artifact.
-2. **`deploy`** (`needs: build-and-test`, `permissions: {}`) downloads only the static `pdf-merger-dist` artifact (never checking out code or running `pnpm`), generates a `wrangler.jsonc` with `workers_dev: false` and `preview_urls: false`, and deploys `dist/` to Cloudflare Workers Static Assets using GitHub Environment `production` (`CLOUDFLARE_WORKER_NAME` variable + `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets).
+1. **`build-and-test`** (`permissions: { contents: read }`, zero secrets) runs `make image`, `make install`, `make typecheck test build`, `make test-verifier`, and `make check-dist` in rootless Podman: dependencies install with scripts disabled into a container volume, and typecheck/test/build run with `--network=none` against a read-only checkout. It then uploads the `pdf-merger-dist` artifact.
+2. **`deploy`** (`needs: build-and-test`, `permissions: { contents: read }`) runs no build tooling. It sparse-checks out only `deploy/` (package manifest and lockfile), `public/_headers`, and `scripts/verify-dist.py`, re-verifies the downloaded `dist/` against the committed headers and CSP, installs a lockfile-pinned `wrangler` with `npm ci --ignore-scripts`, generates a `wrangler.jsonc` with `workers_dev: false` and `preview_urls: false`, and deploys `dist/` to Cloudflare Workers Static Assets. It uses GitHub Environment `production` (`CLOUDFLARE_WORKER_NAME` variable + `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets), and the secrets are only exposed to the final deploy step.
 
 ## License
 

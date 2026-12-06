@@ -1,0 +1,9 @@
+{
+  "name": "pdf-merger-deploy",
+  "private": true,
+  "description": "Pinned deploy-time tooling for the CI deploy job. Installed with `npm ci --ignore-scripts`; regenerate the lockfile with `make deploy-lock`.",
+  "license": "MIT",
+  "dependencies": {
+    "wrangler": "4.168.0"
+  }
+}
