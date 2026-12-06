@@ -5,7 +5,7 @@
   "license": "MIT",
   "//": "overrides.ws: miniflare pins ws@8.21.0 (GHSA-37g9-w4hg-h9qr). Remove once wrangler ships ws>=8.23.0.",
   "dependencies": {
-    "wrangler": "4.168.0"
+    "wrangler": "4.169.1"
   },
   "overrides": {
     "ws": "8.23.1"
