@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>PDF Merger</title>
+    <script type="module" src="/src/main.ts"></script>
+</head>
+<body class="bg-slate-50 min-h-screen flex flex-col items-center justify-center p-6">
+    <main aria-labelledby="appTitle" class="max-w-xl w-full bg-white rounded-3xl shadow-2xl p-10 border border-slate-100">
+        <h1 id="appTitle" class="text-3xl font-extrabold text-slate-900 mb-2 text-center">PDF Merger</h1>
+        <p class="text-slate-600 text-center mb-8 text-sm">Merge PDF files in your browser. Zero data uploaded.</p>
+
+        <form id="mergeForm" novalidate class="flex flex-col">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div id="dropZoneFront" class="min-w-0 relative group border-2 border-dashed border-slate-300 rounded-2xl motion-safe:transition-all hover:border-blue-400 hover:bg-blue-50/50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-600 has-[:focus-visible]:ring-offset-2">
+                    <input type="file" id="frontFile" accept=".pdf,application/pdf" class="sr-only">
+                    <label for="frontFile" class="flex flex-col items-center justify-center cursor-pointer w-full min-w-0 p-6 rounded-2xl">
+                        <svg class="w-8 h-8 text-slate-500 group-hover:text-blue-600 mb-2 shrink-0" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
+                        <span class="text-xs font-bold text-slate-700 group-hover:text-blue-700 text-center">Front Pages</span>
+                        <span id="frontLabel" class="mt-1 text-xs text-slate-600 text-center truncate max-w-full">Select or drop a PDF</span>
+                        <span id="frontMeta" class="mt-1 text-xs text-slate-600 text-center truncate max-w-full min-h-4">Max 25 MB</span>
+                    </label>
+                </div>
+
+                <div id="dropZoneBack" class="min-w-0 relative group border-2 border-dashed border-slate-300 rounded-2xl motion-safe:transition-all hover:border-blue-400 hover:bg-blue-50/50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-600 has-[:focus-visible]:ring-offset-2">
+                    <input type="file" id="backFile" accept=".pdf,application/pdf" class="sr-only">
+                    <label for="backFile" class="flex flex-col items-center justify-center cursor-pointer w-full min-w-0 p-6 rounded-2xl">
+                        <svg class="w-8 h-8 text-slate-500 group-hover:text-blue-600 mb-2 shrink-0" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
+                        <span class="text-xs font-bold text-slate-700 group-hover:text-blue-700 text-center">Back Pages (Reversed)</span>
+                        <span id="backLabel" class="mt-1 text-xs text-slate-600 text-center truncate max-w-full">Select or drop a PDF</span>
+                        <span id="backMeta" class="mt-1 text-xs text-slate-600 text-center truncate max-w-full min-h-4">Max 25 MB</span>
+                    </label>
+                </div>
+            </div>
+
+            <div id="progressContainer" aria-hidden="true" class="invisible opacity-0 pointer-events-none my-4 flex flex-col gap-1.5 motion-safe:transition-opacity">
+                <div class="flex justify-between gap-2 text-xs font-medium text-slate-700">
+                    <span id="statusLabel" class="truncate">Merging...</span>
+                    <span id="percentText" class="shrink-0 tabular-nums">0%</span>
+                </div>
+                <progress id="progressBar" value="0" max="100" aria-labelledby="statusLabel" class="pdf-progress block w-full h-2.5"></progress>
+            </div>
+
+            <button
+                type="submit"
+                id="mergeBtn"
+                aria-disabled="true"
+                aria-describedby="mergeFeedback"
+                class="w-full bg-slate-900 text-white font-bold py-4 rounded-2xl hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 motion-safe:active:scale-[0.98] motion-safe:transition-all shadow-lg aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-slate-900 aria-disabled:active:scale-100"
+            >
+                Merge &amp; Download
+            </button>
+        </form>
+
+        <div id="mergeFeedback" class="mt-5 grid min-h-[4rem] items-center">
+            <div id="errorAlert" role="alert" aria-hidden="true" class="col-start-1 row-start-1 invisible rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700 text-center"></div>
+            <p id="status" role="status" aria-live="polite" aria-atomic="true" class="col-start-1 row-start-1 text-xs text-center text-slate-600 font-medium">Select Front and Back PDFs to merge.</p>
+        </div>
+    </main>
+
+    <footer class="mt-6 flex items-center justify-center gap-4 text-xs text-slate-600">
+        <a href="https://pietromaggi.com/projects/pdf-merger/" rel="noopener noreferrer" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-600 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">About</a>
+        <span aria-hidden="true" class="text-slate-400">&middot;</span>
+        <a href="https://github.com/pfmaggi/pdf-merger" rel="noopener noreferrer" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-600 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">Source on GitHub</a>
+    </footer>
+</body>
+</html>
