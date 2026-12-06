@@ -3,7 +3,11 @@
   "private": true,
   "description": "Pinned deploy-time tooling for the CI deploy job. Installed with `npm ci --ignore-scripts`; regenerate the lockfile with `make deploy-lock`.",
   "license": "MIT",
+  "//": "overrides.ws: miniflare pins ws@8.21.0 (GHSA-37g9-w4hg-h9qr). Remove once wrangler ships ws>=8.23.0.",
   "dependencies": {
     "wrangler": "4.168.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }

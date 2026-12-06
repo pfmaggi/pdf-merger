@@ -42,7 +42,7 @@ jobs:
           fi
 
       - name: Build builder image (digest-pinned base, SHA-512 verified pnpm)
-        run: make image
+        run: scripts/ci-run.sh make image
 
       - name: Probe rootless resource limits
         run: |
@@ -56,16 +56,16 @@ jobs:
           fi
 
       - name: Install locked dependencies (read-only source, scripts disabled)
-        run: make volume install
+        run: scripts/ci-run.sh make volume install
 
       - name: Typecheck, test, and build (offline, read-only source)
-        run: make typecheck test build
+        run: scripts/ci-run.sh make typecheck test build
 
       - name: Test dist verifier
-        run: make test-verifier
+        run: scripts/ci-run.sh make test-verifier
 
       - name: Verify dist output
-        run: make check-dist
+        run: scripts/ci-run.sh make check-dist
 
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
