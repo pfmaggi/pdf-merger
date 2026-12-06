@@ -16,6 +16,7 @@ interface PendingInspectRequest {
   kind: 'inspect';
   resolve: (pageCount: number) => void;
   reject: (err: Error) => void;
+  timeoutId: number;
 }
 
 interface PendingMergeRequest {
@@ -23,9 +24,17 @@ interface PendingMergeRequest {
   onProgress: (percent: number, label: string) => void;
   resolve: (result: { pdfBytes: ArrayBuffer; frontPageCount: number; backPageCount: number }) => void;
   reject: (err: Error) => void;
+  timeoutId: number;
 }
 
 type PendingRequest = PendingInspectRequest | PendingMergeRequest;
+
+// Watchdog limits: pdf-lib has no resource limits of its own, so a pathological
+// PDF could keep the worker busy forever. Merges reset the timer on progress.
+const INSPECT_TIMEOUT_MS = 60_000;
+const MERGE_IDLE_TIMEOUT_MS = 90_000;
+const TIMEOUT_MESSAGE = 'Processing the PDF took too long and was stopped.';
+const RESTART_MESSAGE = 'The PDF worker was restarted. Please select the file again.';
 
 const DEFAULT_HINT = 'Select or drop a PDF';
 const DEFAULT_META = `Max ${formatFileSize(MAX_FILE_SIZE_BYTES)}`;
@@ -98,16 +107,25 @@ let isMerging = false;
 let completedMessage: string | null = null;
 let mergeErrorMessage: string | null = null;
 
-function resetWorkerWithError(message: string): void {
+function resetWorkerWithError(message: string, culpritRequestId?: number): void {
   if (worker !== null) {
     worker.terminate();
     worker = null;
   }
-  const error = new Error(message);
-  for (const pending of pendingRequests.values()) {
-    pending.reject(error);
+  for (const [requestId, pending] of pendingRequests) {
+    window.clearTimeout(pending.timeoutId);
+    const isCulprit = culpritRequestId === undefined || requestId === culpritRequestId;
+    pending.reject(new Error(isCulprit ? message : RESTART_MESSAGE));
   }
   pendingRequests.clear();
+}
+
+function startWatchdog(requestId: number, ms: number): number {
+  return window.setTimeout(() => {
+    if (pendingRequests.has(requestId)) {
+      resetWorkerWithError(TIMEOUT_MESSAGE, requestId);
+    }
+  }, ms);
 }
 
 function ensureWorker(): Worker {
@@ -126,11 +144,14 @@ function ensureWorker(): Worker {
 
     if (msg.type === 'progress') {
       if (pending.kind === 'merge') {
+        window.clearTimeout(pending.timeoutId);
+        pending.timeoutId = startWatchdog(msg.requestId, MERGE_IDLE_TIMEOUT_MS);
         pending.onProgress(msg.percent, msg.label);
       }
       return;
     }
 
+    window.clearTimeout(pending.timeoutId);
     pendingRequests.delete(msg.requestId);
 
     if (msg.type === 'error') {
@@ -170,7 +191,12 @@ function inspectInWorker(slot: Slot, label: string, bytes: ArrayBuffer): Promise
   const requestId = nextRequestId;
 
   return new Promise<number>((resolve, reject) => {
-    pendingRequests.set(requestId, { kind: 'inspect', resolve, reject });
+    pendingRequests.set(requestId, {
+      kind: 'inspect',
+      resolve,
+      reject,
+      timeoutId: startWatchdog(requestId, INSPECT_TIMEOUT_MS),
+    });
     const req: WorkerRequest = { type: 'inspect', requestId, slot, label, bytes };
     instance.postMessage(req, [bytes]);
   });
@@ -186,7 +212,13 @@ function mergeInWorker(
   const requestId = nextRequestId;
 
   return new Promise((resolve, reject) => {
-    pendingRequests.set(requestId, { kind: 'merge', onProgress, resolve, reject });
+    pendingRequests.set(requestId, {
+      kind: 'merge',
+      onProgress,
+      resolve,
+      reject,
+      timeoutId: startWatchdog(requestId, MERGE_IDLE_TIMEOUT_MS),
+    });
     const req: WorkerRequest = { type: 'merge', requestId, frontBytes, backBytes };
     instance.postMessage(req, [frontBytes, backBytes]);
   });
