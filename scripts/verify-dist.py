@@ -3,11 +3,15 @@
 
 Checks:
   * dist/ contains only regular files and directories (no symlinks, devices, ...);
+  * dist/ contains only expected paths: index.html, _headers, and assets/*.{js,css}
+    (blocking unexpected control files like _redirects or stray HTML pages);
   * dist/_headers is byte-identical to the committed public/_headers;
   * dist/index.html carries exactly one CSP <meta> tag whose policy matches the
     committed Content-Security-Policy (minus directives browsers ignore in <meta>);
-  * dist/index.html has no inline scripts/styles/handlers, no javascript: URLs,
-    and no external URLs except an explicit allowlist of <a href> links.
+  * dist/index.html has no inline scripts/styles/handlers, no forbidden tags
+    (<base>, <iframe>, <object>, <embed>, <meta http-equiv="refresh">), no
+    javascript:/vbscript:/data:/blob: URLs, and no external URLs except an
+    explicit allowlist of <a href> links.
 
 The expected values always come from the committed source tree (public/_headers,
 located relative to this script), never from the build output. A compromised
@@ -35,11 +39,17 @@ ALLOWED_EXTERNAL_HREFS = frozenset(
     }
 )
 
+ALLOWED_TOP_LEVEL_FILES = frozenset({"index.html", "_headers"})
+ALLOWED_TOP_LEVEL_DIRS = frozenset({"assets"})
+ALLOWED_ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css)$")
+
+FORBIDDEN_TAGS = frozenset({"base", "embed", "iframe", "object", "style"})
+
 # Directives that browsers ignore when a CSP is delivered via <meta>.
 META_UNSUPPORTED_DIRECTIVES = frozenset({"frame-ancestors", "report-uri", "sandbox"})
 
 EXTERNAL_URL_RE = re.compile(r"(?:https?:)?//", re.IGNORECASE)
-JAVASCRIPT_URL_RE = re.compile(r"^\s*javascript:", re.IGNORECASE)
+DISALLOWED_SCHEME_RE = re.compile(r"^\s*(?:javascript|vbscript|data|blob):", re.IGNORECASE)
 
 
 def normalize_csp(policy: str) -> list[str]:
@@ -86,8 +96,8 @@ class DistHTMLValidator(HTMLParser):
         tag_lower = tag.lower()
         attr_map: dict[str, str] = {}
 
-        if tag_lower == "style":
-            self.errors.append("unexpected inline <style> tag in dist/index.html")
+        if tag_lower in FORBIDDEN_TAGS:
+            self.errors.append(f"unexpected <{tag_lower}> tag in dist/index.html")
 
         for raw_name, raw_value in attrs:
             name = raw_name.lower()
@@ -102,9 +112,9 @@ class DistHTMLValidator(HTMLParser):
                 self.errors.append(f"unexpected inline style attribute on <{tag_lower}>")
 
             stripped = value.strip()
-            if JAVASCRIPT_URL_RE.match(stripped):
+            if DISALLOWED_SCHEME_RE.match(stripped):
                 self.errors.append(
-                    f"unexpected javascript: URL in '{name}' on <{tag_lower}>"
+                    f"unexpected disallowed URL scheme in '{name}' on <{tag_lower}>: {stripped!r}"
                 )
 
             if EXTERNAL_URL_RE.search(stripped):
@@ -117,11 +127,12 @@ class DistHTMLValidator(HTMLParser):
         if tag_lower == "script" and not attr_map.get("src", "").strip():
             self.errors.append("unexpected inline <script> without src in dist/index.html")
 
-        if (
-            tag_lower == "meta"
-            and attr_map.get("http-equiv", "").strip().lower() == "content-security-policy"
-        ):
-            self.csp_meta_values.append(attr_map.get("content", ""))
+        if tag_lower == "meta":
+            http_equiv = attr_map.get("http-equiv", "").strip().lower()
+            if http_equiv == "content-security-policy":
+                self.csp_meta_values.append(attr_map.get("content", ""))
+            elif http_equiv == "refresh":
+                self.errors.append("unexpected <meta http-equiv='refresh'> in dist/index.html")
 
 
 def check_dist_tree(dist_dir: pathlib.Path) -> list[str]:
@@ -129,18 +140,35 @@ def check_dist_tree(dist_dir: pathlib.Path) -> list[str]:
     if not dist_dir.is_dir() or dist_dir.is_symlink():
         return [f"dist directory missing or is a symlink: {dist_dir}"]
 
-    for required in ("index.html", "_headers"):
+    for required in sorted(ALLOWED_TOP_LEVEL_FILES):
         req_path = dist_dir / required
         if not req_path.exists() or req_path.is_symlink() or not req_path.is_file():
             errors.append(f"required file missing or invalid: {req_path}")
 
     for root, dirs, files in os.walk(dist_dir, followlinks=False):
         root_path = pathlib.Path(root)
+        rel_root = root_path.relative_to(dist_dir)
+
         for entry in (*dirs, *files):
             full_path = root_path / entry
             mode = os.lstat(full_path).st_mode
             if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                 errors.append(f"non-regular entry found in dist/: {full_path}")
+                continue
+
+            if rel_root == pathlib.Path("."):
+                if stat.S_ISDIR(mode):
+                    if entry not in ALLOWED_TOP_LEVEL_DIRS:
+                        errors.append(f"unexpected directory in dist/: {entry}")
+                elif entry not in ALLOWED_TOP_LEVEL_FILES:
+                    errors.append(f"unexpected file in dist/: {entry}")
+            elif rel_root == pathlib.Path("assets"):
+                if stat.S_ISDIR(mode):
+                    errors.append(f"unexpected subdirectory in dist/assets/: {entry}")
+                elif not ALLOWED_ASSET_NAME_RE.match(entry):
+                    errors.append(f"unexpected asset file in dist/assets/: {entry}")
+            else:
+                errors.append(f"unexpected nested entry in dist/: {rel_root / entry}")
 
     return errors
 
@@ -149,7 +177,9 @@ def check_headers(dist_dir: pathlib.Path, expected_headers: pathlib.Path) -> lis
     if not expected_headers.is_file():
         return [f"expected headers file not found: {expected_headers}"]
     if (dist_dir / "_headers").read_bytes() != expected_headers.read_bytes():
-        return [f"dist/_headers differs from the committed {expected_headers.name} ({expected_headers})"]
+        return [
+            f"dist/_headers differs from the committed {expected_headers.name} ({expected_headers})"
+        ]
     return []
 
 

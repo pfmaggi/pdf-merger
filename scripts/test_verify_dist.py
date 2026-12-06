@@ -51,6 +51,11 @@ class VerifyDistTest(unittest.TestCase):
         self.assertTrue(any(needle in e for e in errors), f"{needle!r} not in {errors}")
 
     def test_valid_dist_passes(self) -> None:
+        assets = self.dist / "assets"
+        assets.mkdir()
+        (assets / "index-Ab12_-.js").write_text("console.log('ok');")
+        (assets / "index-Ab12_-.css").write_text("body{}")
+        (assets / "pdf.worker-Xy99.js").write_text("")
         self.assertEqual(self.errors(), [])
 
     def test_allowlisted_footer_link_passes(self) -> None:
@@ -64,6 +69,28 @@ class VerifyDistTest(unittest.TestCase):
             page(csp="DEFAULT-SRC   'self' ;connect-src 'none';")
         )
         self.assertEqual(self.errors(), [])
+
+    def test_unexpected_redirects_file_fails(self) -> None:
+        (self.dist / "_redirects").write_text("/* https://evil.example/ 302\n")
+        self.assertFailsWith("unexpected file in dist/: _redirects")
+
+    def test_extra_html_file_fails(self) -> None:
+        (self.dist / "extra.html").write_text("<html></html>")
+        self.assertFailsWith("unexpected file in dist/: extra.html")
+
+    def test_unexpected_directory_fails(self) -> None:
+        (self.dist / "extra").mkdir()
+        self.assertFailsWith("unexpected directory in dist/: extra")
+
+    def test_unexpected_asset_file_or_subdir_fails(self) -> None:
+        assets = self.dist / "assets"
+        assets.mkdir()
+        (assets / "evil.html").write_text("<html></html>")
+        (assets / ".hidden.js").write_text("")
+        (assets / "sub").mkdir()
+        self.assertFailsWith("unexpected asset file in dist/assets/: evil.html")
+        self.assertFailsWith("unexpected asset file in dist/assets/: .hidden.js")
+        self.assertFailsWith("unexpected subdirectory in dist/assets/: sub")
 
     def test_tampered_headers_file_fails(self) -> None:
         (self.dist / "_headers").write_text(HEADERS.replace("connect-src 'none'", "connect-src *"))
@@ -101,9 +128,28 @@ class VerifyDistTest(unittest.TestCase):
         self.assertFailsWith("event handler 'onclick'")
         self.assertFailsWith("inline style attribute")
 
-    def test_javascript_url_fails(self) -> None:
-        (self.dist / "index.html").write_text(page(body='<a href="javascript:alert(1)">x</a>'))
-        self.assertFailsWith("javascript: URL")
+    def test_disallowed_url_schemes_fail(self) -> None:
+        (self.dist / "index.html").write_text(
+            page(
+                head='<script src="data:text/javascript,alert(1)"></script>',
+                body='<a href="javascript:alert(1)">x</a><a href="blob:https://x/1">y</a>',
+            )
+        )
+        self.assertFailsWith("data:text/javascript")
+        self.assertFailsWith("javascript:alert(1)")
+        self.assertFailsWith("blob:https://x/1")
+
+    def test_forbidden_tags_and_meta_refresh_fail(self) -> None:
+        (self.dist / "index.html").write_text(
+            page(
+                head='<base href="/x"><meta http-equiv="refresh" content="0;url=/other">',
+                body='<iframe src="/x"></iframe><object data="/y"></object>',
+            )
+        )
+        self.assertFailsWith("unexpected <base> tag")
+        self.assertFailsWith("unexpected <meta http-equiv='refresh'>")
+        self.assertFailsWith("unexpected <iframe> tag")
+        self.assertFailsWith("unexpected <object> tag")
 
     def test_symlink_fails(self) -> None:
         (self.dist / "leak").symlink_to("/etc/passwd")
